@@ -1,0 +1,82 @@
+services:
+  # MariaDB Database
+  db:
+    image: mariadb:11.2
+    container_name: homestay_db
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: root_password
+      MYSQL_DATABASE: homestay_db
+      MYSQL_USER: homestay
+      MYSQL_PASSWORD: homestay_password
+    ports:
+      - "3306:3306"
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    networks:
+      - homestay_network
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # LM Studio (外部で起動している場合はコメントアウト)
+  # lmstudio:
+  #   image: your-lmstudio-image  # LM StudioのDockerイメージが必要
+  #   container_name: homestay_lmstudio
+  #   restart: always
+  #   ports:
+  #     - "1234:1234"
+  #   volumes:
+  #     - ./models:/models
+  #   networks:
+  #     - homestay_network
+  #   environment:
+  #     - MODEL_PATH=/models/gpt-oss-20b
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: homestay_backend
+    restart: always
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=mysql+pymysql://homestay:homestay_password@db:3306/homestay_db
+      - SECRET_KEY=change-this-to-a-random-secret-key-in-production
+      - LM_STUDIO_API_BASE=http://host.docker.internal:1234/v1
+      - LM_STUDIO_MODEL=gpt-oss-20b
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - homestay_network
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: homestay_frontend
+    restart: always
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_BASE_URL=http://localhost:8000
+    depends_on:
+      - backend
+    networks:
+      - homestay_network
+    command: npm run dev -- --host
+
+networks:
+  homestay_network:
+    driver: bridge
+
+volumes:
+  mariadb_data:
+    driver: local
